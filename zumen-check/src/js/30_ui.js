@@ -706,6 +706,7 @@
 
     _reset() {
       this.hideNote();
+      this.oneSided = null;
       this.doc = null;
       this.pages = [];
       this.extract = null;
@@ -765,21 +766,32 @@
             "error"
           );
         } else {
-          const labeled = det.v.concat(det.h).filter((a) => a.label != null).length;
+          const nv = det.v.filter((a) => a.label != null).length;
+          const nh = det.h.filter((a) => a.label != null).length;
+          const labeled = nv + nh;
           this.diag = ZC.content.diagnose(this.extract, det, this.dimsInfo);
+          const nrej = (det.rejected && det.rejected.length) || 0;
           const info =
             "符号の付いた通り芯: " + labeled + "本" +
             (det.plainLabels && det.plainLabels.length
               ? "（うち円で囲まれていない符号 " + det.plainLabels.join("・") + "）"
               : "") +
-            "（縦" + det.v.filter((a) => a.label != null).length +
-            " / 横" + det.h.filter((a) => a.label != null).length + "）" +
+            "（縦" + nv + " / 横" + nh + "）" +
             " / 記載寸法 " + this.dimsInfo.entries.length + "区間を読取" +
-            (this.extract.circles ? " / 符号バブル " + this.extract.circles.length + "個" : "");
+            (this.extract.circles ? " / 符号バブル " + this.extract.circles.length + "個" : "") +
+            (nrej ? " / 拾えなかった符号 " + nrej + "件（拾い出し結果に理由）" : "");
+          // **片方の方向が1本も拾えていないのは目立たせる。**
+          // もう片方が拾えていると「読めている図面」に見えてしまい、照合すると
+          // その方向が丸ごと差異になる（利用者から指摘: 外構図のX方向が0本）
+          const oneSided = labeled > 0 && (nv === 0 || nh === 0);
+          this.oneSided = oneSided ? (nv === 0 ? "縦（X）" : "横（Y）") : null;
           if (this.diag.outlined) {
             this.setStatus("このページには文字データがありません（数字が線で描かれています）／ " + info, "error");
           } else if (!this.diag.readable) {
             this.setStatus("この図面は読み取り条件を満たしていません（下の診断を参照）／ " + info, "error");
+          } else if (oneSided) {
+            this.setStatus(this.oneSided + "方向の通り芯が1本も拾えていません／ " + info, "warn");
+            this.setPickupOpen(true); // 理由（拾わなかった符号）を見てもらう
           } else {
             this.setStatus(info);
           }
@@ -1944,6 +1956,22 @@
       this.$pickup.hidden = !showGrid;
       if (showGrid) renderSideBlocks(this.$pickup, this.sides);
       else this.$pickup.innerHTML = "";
+      // 片方の方向が丸ごと拾えていないことを、拾い出し欄の先頭でも知らせる
+      if (showGrid && this.oneSided) {
+        const hasWhy = this.det && this.det.rejected && this.det.rejected.length;
+        this.$pickup.insertBefore(
+          el("div", {
+            class: "one-sided",
+            text:
+              this.oneSided + "方向の通り芯が1本も拾えていません。" +
+              "このまま照合すると、その方向はすべて差異として出ます。" +
+              (hasWhy
+                ? "下の「※ 符号らしいのに通り芯にしなかった文字列」に理由が出ています。"
+                : "その方向の符号が円（バブル）で囲まれているか、通り芯の線が引かれているかをご確認ください。"),
+          }),
+          this.$pickup.firstChild
+        );
+      }
       // 符号らしいのに通り芯にしなかった文字列を理由つきで出す
       // （「拾えていない」と言われたときに原因をたどれるようにするため）
       if (showGrid) {
