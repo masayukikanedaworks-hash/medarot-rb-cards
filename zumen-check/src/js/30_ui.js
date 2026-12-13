@@ -26,7 +26,7 @@
   const MARK_MIN_PX = 7; // 符号・数字の塗りの最小の大きさ(px)。縮小時でも見えるように
   const MARK_ALPHA = 0.2; // 照合結果の塗りの濃さ（レイヤをまとめて重ねるとき）
   const REJ_MAX = 12; // 「通り芯にしなかった文字列」を理由ごとに並べる上限
-  const VIEW_MAX_VH = 0.4; // ビュワー1枚の高さの上限（画面の高さに対する比）
+  const VIEW_MAX_VH = 0.62; // ビュワー1枚の高さの上限（画面の高さに対する比）
   // 照合結果の塗り分け。一致=黄 / 要確認=橙 / 差異=赤。
   // 塗りは**不透明な色で別レイヤに描いてから**まとめて薄く重ねる。
   // X方向の帯とY方向の帯は図面の上で必ず交差するので、そのまま半透明で塗ると
@@ -707,6 +707,8 @@
     _reset() {
       this.hideNote();
       this.oneSided = null;
+      // 別の図面になるので、前の照合結果（色・結果ウインドウ）は使えない
+      if (ZC.ui && ZC.ui.invalidateResult) ZC.ui.invalidateResult();
       this.doc = null;
       this.pages = [];
       this.extract = null;
@@ -1057,9 +1059,10 @@
       const w = this.$wrap.clientWidth;
       if (!w) return;
       const h = (w * this.extract.height) / Math.max(this.extract.width, 1);
-      // **画面の高さで頭打ちにする。** 図面は左の列に縦2枚並ぶので、縦横比だけで
-      // 決めると横長のA1図面で1枚が700px超になり、2枚目と照合結果が遠くなる
-      // （利用者から「3つを同時に見たい」と指摘）。足りなければ下端をドラッグする
+      // **画面の高さで頭打ちにする。** 縦横比だけで決めると、縦長の図面や幅の広い
+      // 画面でビュワーが画面より高くなり、ヘッダーの「照合する」や下の拾い出しまで
+      // 遠くなる。図面は左右に並ぶので、画面の高さの 6 割ほどまで使える。
+      // 足りなければ下端をドラッグして広げられる
       const vh = (typeof window !== "undefined" && window.innerHeight) || 900;
       const cap = Math.max(260, Math.min(1100, Math.round(vh * VIEW_MAX_VH)));
       this.autoHeightPx = Math.round(Math.min(cap, Math.max(240, h)));
@@ -2038,10 +2041,246 @@
     }
   }
 
+  // ---- 照合結果の画面（別ウインドウ / ページ内の両方で使う） ----------------
+  const RESULT_WIN_NAME = "zc-result";
+  const ST_CLS = { NG: "ng", WARN: "warn", OK: "ok" };
+  const ST_TEXT = { NG: "NG", WARN: "要確認", OK: "OK" };
+
+  // 結果ウインドウに出す「どの図面どうしの照合か」
+  function panelCaption(panel) {
+    const name = (panel.$fname && panel.$fname.textContent) || "";
+    const n = panel.pages ? panel.pages.length : 0;
+    if (n < 2) return name;
+    const merged = panel.mergePages && panel.splitInfo && panel.splitInfo.split;
+    return name + (merged
+      ? "（全" + n + "ページをまとめて）"
+      : "（" + (Number(panel.$page.value || 0) + 1) + " / " + n + "ページ）");
+  }
+
+  // 照合結果の画面を root の中に組み立てる。
+  // **要素は必ず doc（描き先の document）で作る。** 別ウインドウは別の document
+  // なので、このページの document で作った要素を混ぜない。
+  // イベントの処理はこのページ側の関数のままなので、別ウインドウの行に
+  // カーソルを乗せても、こちらの図面が強調される。
+  function buildResultView(doc, root, shown, opts) {
+    const h = (tag, cls, text) => {
+      const e = doc.createElement(tag);
+      if (cls) e.className = cls;
+      if (text != null) e.textContent = text;
+      return e;
+    };
+    const { result, tol, pick, files } = shown;
+    const cnt = { NG: 0, WARN: 0, OK: 0 };
+    for (const r of result.rows) cnt[r.status] = (cnt[r.status] || 0) + 1;
+    root.innerHTML = "";
+    root.className = "zr " + (opts.inWindow ? "in-window" : "in-page");
+
+    // 見出し: どの図面どうしの照合か
+    const head = h("div", "zr-head");
+    head.appendChild(h("h1", "zr-title", "照合結果"));
+    const filesEl = h("div", "zr-files");
+    for (const [k, v] of [["基準", files.base], ["比較", files.cmp]]) {
+      const f = h("span", "zr-file");
+      f.appendChild(h("b", null, k));
+      f.appendChild(doc.createTextNode(v || "—"));
+      filesEl.appendChild(f);
+    }
+    head.appendChild(filesEl);
+    const actions = h("div", "zr-actions");
+    if (result.rows.length) {
+      const csv = h("button", "zr-btn zr-csv", "CSVダウンロード");
+      csv.type = "button";
+      csv.addEventListener("click", () => ui.downloadCsv(doc));
+      actions.appendChild(csv);
+    }
+    head.appendChild(actions);
+    root.appendChild(head);
+
+    const top = h("div", "zr-top");
+    root.appendChild(top);
+    if (!result.rows.length) {
+      top.appendChild(h("div", "zr-verdict warn", "照合できる項目がありませんでした"));
+      top.appendChild(h("p", "zr-note", "チェック項目が選択されていないか、対応する通り芯がありません。"));
+      return;
+    }
+
+    // いちばん上の一言（差異あり=赤 / 要確認だけ=橙 / すべて一致=緑）
+    const vcls = cnt.NG ? "ng" : cnt.WARN ? "warn" : "ok";
+    const verdict = h(
+      "div",
+      "zr-verdict " + vcls,
+      cnt.NG
+        ? "差異が " + cnt.NG + " 件あります"
+        : cnt.WARN
+          ? "差異はありません（要確認が " + cnt.WARN + " 件あります）"
+          : "差異はありません。すべて一致しました"
+    );
+    verdict.appendChild(h("span", "sub", "許容差 ±" + tol + "mm"));
+    top.appendChild(verdict);
+
+    // 件数のカード。押すとその判定だけに絞り込む（もう一度押すと全部に戻る）
+    const cards = h("div", "zr-cards");
+    const cardEls = {};
+    let filter = "all";
+    let setFilter = () => {};
+    for (const [key, n, label] of [
+      ["all", result.rows.length, "すべて"],
+      ["ng", cnt.NG, "NG（差異）"],
+      ["warn", cnt.WARN, "要確認"],
+      ["ok", cnt.OK, "OK（一致）"],
+    ]) {
+      const c = h("button", "zr-card" + (key === "all" ? "" : " " + key) + (n ? "" : " zero"));
+      c.type = "button";
+      c.title = key === "all" ? "すべての行を表示します" : "この判定の行だけを表示します（もう一度押すと戻ります）";
+      c.appendChild(h("span", "n", String(n)));
+      c.appendChild(h("span", "l", label));
+      c.addEventListener("click", () => setFilter(filter === key ? "all" : key));
+      cardEls[key] = c;
+      cards.appendChild(c);
+    }
+    top.appendChild(cards);
+
+    // 「自動」でどちらの単位を選んだかと、その理由
+    if (pick) {
+      top.appendChild(
+        h(
+          "p",
+          "zr-note" + (pick.unit === "dir" ? " picked" : ""),
+          "照合の単位: " + (pick.unit === "dir" ? "方向ごと（X/Y）" : "辺ごと") + " … " + pick.reason
+        )
+      );
+    }
+    top.appendChild(h("p", "zr-note", "行にカーソルを乗せると、図面の該当箇所が強調表示されます。"));
+    const legend = h("div", "zr-legend");
+    legend.appendChild(doc.createTextNode("図面の色:"));
+    for (const [cls, label] of [
+      ["ok", "一致（左右で同じ通り芯・同じ記載寸法）"],
+      ["ng", "差異（記載寸法が違う / 片方にしか無い通り芯）"],
+      ["warn", "要確認（片方で寸法が読めない）"],
+    ]) {
+      const item = h("span", "zr-leg");
+      item.appendChild(h("span", "zr-sw " + cls));
+      item.appendChild(doc.createTextNode(label));
+      legend.appendChild(item);
+    }
+    top.appendChild(legend);
+
+    // 表。辺（方向）ごとに見出し行でまとめる
+    const scroll = h("div", "zr-scroll");
+    const table = h("table", "zr-table");
+    const thead = h("thead");
+    const htr = h("tr");
+    for (const [t, cls] of [
+      ["判定"], ["辺"], ["チェック"], ["対象"], ["基準", "num"], ["比較", "num"], ["差(mm)", "num"], ["備考"],
+    ]) {
+      htr.appendChild(h("th", cls || null, t));
+    }
+    thead.appendChild(htr);
+    table.appendChild(thead);
+    const tbody = h("tbody");
+    const groups = [];
+    let cur = null;
+    // 数字は右にそろえる。符号の一覧のような長い文字列は左寄せで折り返す
+    const valCell = (v) => {
+      const str = String(v);
+      const empty = str === "—" || str === "";
+      const numeric = /^-?[\d.,]+$/.test(str);
+      const td = h("td", (numeric || str.length <= 8 ? "num" : "long") + (empty ? " dash" : ""), str);
+      if (!numeric && str.length > 8) {
+        td.style.whiteSpace = "normal";
+        td.style.minWidth = "180px";
+      }
+      return td;
+    };
+    for (const r of result.rows) {
+      if (!cur || cur.side !== r.side) {
+        const gtr = h("tr", "grp");
+        const gtd = h("td", null, r.side);
+        gtd.colSpan = 8;
+        gtr.appendChild(gtd);
+        tbody.appendChild(gtr);
+        cur = { side: r.side, tr: gtr, td: gtd, rows: [], cnt: { NG: 0, WARN: 0, OK: 0 } };
+        groups.push(cur);
+      }
+      const cls = ST_CLS[r.status] || "ok";
+      const tr = h("tr", "row " + cls);
+      if (r.refs) {
+        tr.addEventListener("mouseenter", () => {
+          ui.base.setHighlight(r.refs.b);
+          ui.cmp.setHighlight(r.refs.c);
+        });
+        tr.addEventListener("mouseleave", () => {
+          ui.base.setHighlight(null);
+          ui.cmp.setHighlight(null);
+        });
+      }
+      const st = h("td", "st");
+      st.appendChild(h("span", "zr-chip " + cls, ST_TEXT[r.status] || r.status));
+      tr.appendChild(st);
+      tr.appendChild(h("td", null, r.side));
+      tr.appendChild(h("td", null, r.check));
+      tr.appendChild(h("td", "item", r.item));
+      tr.appendChild(valCell(r.base));
+      tr.appendChild(valCell(r.cmp));
+      tr.appendChild(
+        h(
+          "td",
+          "num diff" + (r.diff == null ? " dash" : r.diff !== 0 && r.status === "NG" ? " nz" : ""),
+          r.diff == null ? "—" : (r.diff > 0 ? "+" : "") + ZC.sides.fmtVal(r.diff)
+        )
+      );
+      tr.appendChild(h("td", "note", r.note || ""));
+      tbody.appendChild(tr);
+      cur.rows.push({ tr, status: r.status });
+      cur.cnt[r.status] = (cur.cnt[r.status] || 0) + 1;
+    }
+    // 見出し行に、その辺の内訳を付ける
+    for (const g of groups) {
+      for (const k of ["NG", "WARN", "OK"]) {
+        if (g.cnt[k]) g.td.appendChild(h("span", "zr-grp-n " + ST_CLS[k], ST_TEXT[k] + " " + g.cnt[k]));
+      }
+    }
+    table.appendChild(tbody);
+    scroll.appendChild(table);
+    const none = h("div", "zr-none", "この判定の行はありません。");
+    none.hidden = true;
+    scroll.appendChild(none);
+    root.appendChild(scroll);
+
+    setFilter = (key) => {
+      filter = key;
+      for (const k of Object.keys(cardEls)) {
+        cardEls[k].classList.toggle("on", k === key);
+        cardEls[k].setAttribute("aria-pressed", k === key ? "true" : "false");
+      }
+      let shownRows = 0;
+      for (const g of groups) {
+        let any = false;
+        for (const row of g.rows) {
+          const show = key === "all" || ST_CLS[row.status] === key;
+          row.tr.hidden = !show;
+          if (show) {
+            any = true;
+            shownRows++;
+          }
+        }
+        g.tr.hidden = !any;
+      }
+      table.hidden = shownRows === 0;
+      none.hidden = shownRows > 0;
+    };
+    setFilter("all");
+  }
+
   const ui = {
     base: null,
     cmp: null,
     lastResult: null,
+    // 直近の照合の表示用データ {result, tol, pick, files}。結果ウインドウを
+    // 閉じてしまっても、ここから開き直せる
+    lastShown: null,
+    resultWin: null, // 照合結果を出している別ウインドウ
+    _rendered: null, // いま結果ウインドウに描いてある lastShown
 
     init() {
       document.querySelectorAll(".ver").forEach((e) => (e.textContent = "v" + ZC.VERSION));
@@ -2049,6 +2288,7 @@
       ui.cmp = new Panel("cmp", "比較図面", document.getElementById("panel-cmp-body"));
       document.getElementById("run-check").addEventListener("click", () => ui.runCheck());
       document.getElementById("csv-dl").addEventListener("click", () => ui.downloadCsv());
+      document.getElementById("result-open").addEventListener("click", () => ui.showResult());
       const marks = document.getElementById("ck-marks");
       if (marks) marks.addEventListener("change", () => ui.showDiffMarks(ui.lastResult));
       document.addEventListener("keydown", (e) => {
@@ -2062,6 +2302,15 @@
       globalThis.addEventListener("resize", () => {
         ui.base.requestRender();
         ui.cmp.requestRender();
+      });
+      // このページを閉じる・読み込み直すときは、結果ウインドウも閉じる。
+      // 残すと、押しても何も起きない抜け殻のウインドウになる
+      globalThis.addEventListener("beforeunload", () => {
+        try {
+          if (ui.resultWin && !ui.resultWin.closed) ui.resultWin.close();
+        } catch (e) {
+          /* 閉じられなくても困らない */
+        }
       });
       ui.updateRunButton();
     },
@@ -2094,8 +2343,167 @@
         { tol, checks }
       );
       ui.lastResult = result;
-      ui.renderResult(result, tol, want === "auto" ? pick : null);
+      ui.lastShown = {
+        result,
+        tol,
+        pick: want === "auto" ? pick : null,
+        files: { base: panelCaption(ui.base), cmp: panelCaption(ui.cmp) },
+      };
+      ui.renderToolbarSummary();
+      document.getElementById("csv-dl").hidden = !result.rows.length;
+      // **window.open はクリックの処理の中で同期的に呼ぶこと。** 非同期の処理を
+      // 挟むと利用者の操作と見なされず、ポップアップとしてブロックされる
+      ui.showResult();
       ui.showDiffMarks(result);
+    },
+
+    // ヘッダーの帯に直近の件数を出す。押すと結果ウインドウを開く
+    renderToolbarSummary() {
+      const btn = document.getElementById("result-open");
+      if (!btn) return;
+      btn.innerHTML = "";
+      const s = ui.lastResult && ui.lastResult.summary;
+      if (!s) {
+        btn.hidden = true;
+        return;
+      }
+      for (const [cls, label, n] of [
+        ["ng", "NG", s.ng],
+        ["warn", "要確認", s.warn],
+        ["ok", "OK", s.ok],
+      ]) {
+        btn.appendChild(el("span", { class: "rb " + cls + (n ? "" : " zero"), text: label + " " + n }));
+      }
+      btn.appendChild(el("span", { class: "rt", text: "結果を表示" }));
+      btn.hidden = false;
+    },
+
+    setResultMsg(text) {
+      const m = document.getElementById("result-msg");
+      if (!m) return;
+      m.textContent = text || "";
+      m.hidden = !text;
+    },
+
+    // 結果用の別ウインドウを用意する（開いていればそれを返す）。開けなければ null
+    openResultWindow() {
+      let w = ui.resultWin;
+      try {
+        if (w && !w.closed) return w;
+      } catch (e) {
+        /* 触れなくなったウインドウは開き直す */
+      }
+      const W = 1080;
+      const H = 780;
+      const sw = (globalThis.screen && globalThis.screen.availWidth) || 1600;
+      const left = Math.max(0, sw - W - 24);
+      try {
+        w = globalThis.open(
+          "",
+          RESULT_WIN_NAME,
+          "popup=yes,width=" + W + ",height=" + H + ",left=" + left + ",top=40,resizable=yes,scrollbars=yes"
+        );
+      } catch (e) {
+        w = null;
+      }
+      ui.resultWin = w || null;
+      ui._rendered = null;
+      return ui.resultWin;
+    },
+
+    // 直近の照合結果を表示する。**別ウインドウ**に出し（利用者の要望）、
+    // ポップアップがブロックされて開けないときだけページの中（#result-dock）に出す
+    showResult() {
+      const shown = ui.lastShown;
+      if (!shown) return;
+      const dock = document.getElementById("result-dock");
+      const w = ui.openResultWindow();
+      let ok = false;
+      if (w) {
+        try {
+          // 描いてあるものと同じなら前面に出すだけ。ただし結果ウインドウ側で
+          // 再読み込みされて中身が消えていることがあるので、それは描き直す
+          if (ui._rendered !== shown || !w.document.querySelector(".zr")) {
+            const d = w.document;
+            // 標準モードで描くために doctype から書き直す（about:blank は互換モード）
+            d.open();
+            d.write(
+              '<!DOCTYPE html><html lang="ja"><head><meta charset="utf-8">' +
+                "<title>照合結果 — 通り芯照合ツール</title></head>" +
+                '<body class="zr-body"></body></html>'
+            );
+            d.close();
+            const st = d.createElement("style");
+            st.textContent = document.getElementById("result-css").textContent;
+            d.head.appendChild(st);
+            const root = d.createElement("div");
+            d.body.appendChild(root);
+            buildResultView(d, root, shown, { inWindow: true });
+            ui._rendered = shown;
+          }
+          w.focus();
+          ok = true;
+        } catch (e) {
+          ok = false;
+        }
+      }
+      if (ok) {
+        dock.hidden = true;
+        dock.innerHTML = "";
+        ui.setResultMsg("");
+        return;
+      }
+      // 別ウインドウを開けなかった → ページの中に同じ画面を出す
+      ui.resultWin = null;
+      ui._rendered = null;
+      dock.innerHTML = "";
+      dock.appendChild(
+        el("div", {
+          class: "dock-note",
+          text:
+            "別ウインドウを開けなかったため、ここに表示しています。" +
+            "ブラウザでこのページのポップアップを許可すると、次回から別ウインドウで開きます。",
+        })
+      );
+      const root = el("div");
+      dock.appendChild(root);
+      buildResultView(document, root, shown, { inWindow: false });
+      dock.hidden = false;
+      ui.setResultMsg("結果はページの下に表示しています");
+      if (dock.scrollIntoView) dock.scrollIntoView({ block: "nearest" });
+    },
+
+    // 図面を読み込み直したら、前の照合結果は使えない（通り芯の実体が別物になり、
+    // 色を塗る位置も行の強調も合わなくなる）。結果を捨てて、もう一度照合してもらう。
+    invalidateResult() {
+      if (!ui.lastResult && !ui.lastShown) return;
+      ui.lastResult = null;
+      ui.lastShown = null;
+      ui._rendered = null;
+      if (ui.base) ui.base.setDiffs(null);
+      if (ui.cmp) ui.cmp.setDiffs(null);
+      ui.renderToolbarSummary();
+      const csv = document.getElementById("csv-dl");
+      if (csv) csv.hidden = true;
+      const text = "図面を読み込み直しました。もう一度「照合する」を押してください。";
+      ui.setResultMsg(text);
+      // 開いている結果の画面には「古い」と出す（勝手には閉じない）
+      const mark = (doc) => {
+        const root = doc && doc.querySelector(".zr");
+        if (!root || root.classList.contains("stale")) return;
+        root.classList.add("stale");
+        const b = doc.createElement("div");
+        b.className = "zr-stale";
+        b.textContent = "この結果は古くなりました。" + text;
+        const head = root.querySelector(".zr-head");
+        root.insertBefore(b, head ? head.nextSibling : root.firstChild);
+      };
+      try {
+        if (ui.resultWin && !ui.resultWin.closed) mark(ui.resultWin.document);
+      } catch (e) {
+        /* 触れなくなったウインドウは放っておく */
+      }
+      mark(document);
     },
 
     // 照合結果を両方のビュワーに色で出す（一致=黄 / 差異=赤 / 要確認=橙）
@@ -2130,89 +2538,9 @@
       ui.cmp.setDiffs(c);
     },
 
-    renderResult(result, tol, pick) {
-      const wrap = document.getElementById("result");
-      wrap.innerHTML = "";
-      const s = result.summary;
-      const sumCls = s.ng ? "ng" : s.warn ? "warn" : "ok";
-      wrap.appendChild(
-        el("div", {
-          class: "summary " + sumCls,
-          text:
-            (s.ng ? "NG " + s.ng + "件" : "NGなし") +
-            (s.warn ? " / 要確認 " + s.warn + "件" : "") +
-            " / OK " + s.ok + "件" +
-            "（許容差 ±" + tol + "mm）",
-        })
-      );
-      // 「自動」でどちらを選んだかと、その理由を出す
-      if (pick) {
-        wrap.appendChild(
-          el("p", {
-            class: "result-hint unit-note" + (pick.unit === "dir" ? " picked" : ""),
-            text: "照合の単位: " + (pick.unit === "dir" ? "方向ごと（X/Y）" : "辺ごと") + " … " + pick.reason,
-          })
-        );
-      }
-      if (!result.rows.length) {
-        wrap.appendChild(el("p", { text: "チェック項目が選択されていないか、対応する通り芯がありません。" }));
-        document.getElementById("csv-dl").hidden = true;
-        return;
-      }
-      wrap.appendChild(
-        el("p", { class: "result-hint", text: "行にカーソルを乗せると該当箇所が両方のビュワーで強調表示されます。" })
-      );
-      // 図面に付く色の凡例
-      const legend = el("p", { class: "result-hint legend" });
-      legend.appendChild(document.createTextNode("図面の色: "));
-      for (const [cls, label] of [
-        ["ok", "一致（左右で同じ通り芯・同じ記載寸法）"],
-        ["ng", "差異（記載寸法が違う / 片方にしか無い通り芯）"],
-        ["warn", "要確認（片方で寸法が読めない）"],
-      ]) {
-        const sw = el("span", { class: "legend-item" });
-        sw.appendChild(el("span", { class: "legend-sw " + cls }));
-        sw.appendChild(document.createTextNode(label));
-        legend.appendChild(sw);
-      }
-      wrap.appendChild(legend);
-      const table = el("table", { class: "result" });
-      const thead = el("thead");
-      thead.innerHTML =
-        "<tr><th>判定</th><th>辺</th><th>チェック</th><th>対象</th><th>基準</th><th>比較</th><th>差(mm)</th><th>備考</th></tr>";
-      table.appendChild(thead);
-      const tbody = el("tbody");
-      for (const r of result.rows) {
-        const tr = el("tr", { class: r.status.toLowerCase() });
-        if (r.refs) {
-          tr.addEventListener("mouseenter", () => {
-            ui.base.setHighlight(r.refs.b);
-            ui.cmp.setHighlight(r.refs.c);
-          });
-          tr.addEventListener("mouseleave", () => {
-            ui.base.setHighlight(null);
-            ui.cmp.setHighlight(null);
-          });
-        }
-        tr.appendChild(el("td", { text: r.status === "WARN" ? "要確認" : r.status, class: "st" }));
-        tr.appendChild(el("td", { text: r.side }));
-        tr.appendChild(el("td", { text: r.check }));
-        tr.appendChild(el("td", { text: r.item }));
-        tr.appendChild(el("td", { text: String(r.base) }));
-        tr.appendChild(el("td", { text: String(r.cmp) }));
-        tr.appendChild(el("td", { text: r.diff == null ? "—" : (r.diff > 0 ? "+" : "") + ZC.sides.fmtVal(r.diff) }));
-        tr.appendChild(el("td", { text: r.note }));
-        tbody.appendChild(tr);
-      }
-      table.appendChild(tbody);
-      // 表だけをスクロールさせる（件数・凡例・単位の説明は上に残す）
-      const scroller = el("div", { class: "result-table" });
-      scroller.appendChild(table);
-      wrap.appendChild(scroller);
-      document.getElementById("csv-dl").hidden = false;
-    },
-
-    downloadCsv() {
+    // doc: ボタンが押された document。別ウインドウから押されたときは、
+    // そのウインドウの中でダウンロードを始める（押した場所で保存の表示が出る）
+    downloadCsv(doc) {
       if (!ui.lastResult) return;
       const head = ["判定", "辺", "チェック", "対象", "基準", "比較", "差(mm)", "備考"];
       const lines = [head.join(",")];
@@ -2231,11 +2559,16 @@
       }
       // Excel で文字化けしないよう BOM 付き UTF-8
       const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
+      const url = URL.createObjectURL(blob);
+      const d = doc && doc.createElement ? doc : document;
+      const a = d.createElement("a");
+      a.href = url;
       a.download = "zumen-check.csv";
+      a.style.display = "none";
+      (d.body || d.documentElement).appendChild(a);
       a.click();
-      setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     },
   };
 
