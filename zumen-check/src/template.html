@@ -33,19 +33,18 @@
   header .ver { color: var(--sub); font-size: 12px; }
   header .privacy { color: var(--sub); font-size: 12px; margin-left: auto; }
   main { max-width: 2200px; margin: 0 auto; padding: 16px 24px 60px; }
-  /* 画面を左右に分け、左に図面2枚（縦並び）・右に照合結果。
-     3つを同時に見られるようにするための配置（利用者の要望）。
-     右の照合結果は position:sticky で、左をスクロールしても見えたままにする */
-  .layout { display: flex; gap: 16px; align-items: flex-start; }
-  .col-draw { flex: 1 1 56%; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+  /* 基準図面と比較図面は左右に並べる。照合の操作はヘッダーの帯（#check）、
+     照合結果は別ウインドウに出すので、ページの幅はぜんぶ図面に使える（利用者の要望） */
+  .panels { display: flex; gap: 16px; align-items: flex-start; }
   .panel {
+    flex: 1 1 0;
     background: #ffffff;
     border: 1px solid var(--border);
     border-radius: 8px;
     padding: 14px 16px 16px;
     min-width: 0;
   }
-  .panel h2, #check h2 { font-size: 15px; margin: 0 0 10px; }
+  .panel h2 { font-size: 15px; margin: 0 0 10px; }
   /* ファイル選択＋ページ番号（左）と、分割図面の案内（右）を横並びにする */
   .panel-head { display: flex; align-items: flex-start; gap: 12px; flex-wrap: wrap; }
   .head-main { flex: 0 0 auto; }
@@ -94,10 +93,10 @@
   .viewer-hint { color: #9aa4ad; margin-left: auto; }
   .viewer-wrap {
     position: relative;
-    /* 図面を縦に2枚並べるので、1枚あたりは画面の約1/3。
+    /* 図面は左右に並ぶので、高さは画面の半分強まで使える。
        足りなければ右下をドラッグして広げられる（resize: vertical） */
-    height: 34vh;
-    min-height: 220px;
+    height: 56vh;
+    min-height: 260px;
     max-height: 1200px;
     resize: vertical;
     overflow: hidden;
@@ -363,74 +362,231 @@
   th { background: #eef2f5; font-weight: 600; position: sticky; top: 0; }
   table.axes tr.off td { color: #a7b0b8; }
   table.axes tr.hl td { background: #fff3e0; }
-  .result-hint { color: var(--sub); font-size: 12px; margin: 0 0 6px; }
-  /* 図面に付く照合結果の色の凡例 */
-  .unit-note { margin: 0 0 6px; }
-  .unit-note.picked { color: #1b4b8f; }
-  .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
-  .legend-item { display: inline-flex; align-items: center; gap: 5px; }
-  .legend-sw { width: 20px; height: 12px; border-radius: 2px; display: inline-block; }
-  .legend-sw.ok { background: #fff6cc; border: 1px solid #e8b400; }
-  .legend-sw.ng { background: #f8ccd6; border: 2px solid #d4002a; }
-  .legend-sw.warn { background: #fae3c2; border: 1.5px dashed #c77700; }
+  /* チェック項目と「照合する」はヘッダーの直下の帯に置く（利用者の要望）。
+     position: sticky なので、下へスクロールしても「照合する」が押せる */
   #check {
-    flex: 1 1 44%;
-    min-width: 0;
     position: sticky;
-    top: 12px;
-    max-height: calc(100vh - 24px);
-    display: flex;
-    flex-direction: column;
+    top: 0;
+    z-index: 20;
     background: #ffffff;
-    border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 14px 16px 16px;
+    border-bottom: 1px solid var(--border);
+    box-shadow: 0 2px 6px rgba(20, 30, 40, 0.05);
+    padding: 8px 20px;
+    display: flex;
+    align-items: center;
+    gap: 8px 18px;
+    flex-wrap: wrap;
   }
-  .check-row { display: flex; gap: 18px; flex-wrap: wrap; align-items: center; margin-bottom: 10px; font-size: 13px; }
-  /* #check は縦のフレックスなので、ボタンは行にまとめないと横幅いっぱいに伸びる */
-  .run-row { display: flex; align-items: center; flex: 0 0 auto; }
+  #check h2 { font-size: 14px; margin: 0; white-space: nowrap; }
+  .check-row { display: flex; gap: 6px 16px; flex-wrap: wrap; align-items: center; font-size: 13px; }
   .check-row label { user-select: none; }
+  /* ボタンは帯の折り返しに直接参加させる（display: contents）。
+     まとめて 1 つの箱にすると、照合のあと件数のボタンが出たぶん箱が広がって
+     次の行へ落ち、**「照合する」が押した直後に別の場所へ動いてしまう** */
+  .run-row { display: contents; }
   #tol { width: 60px; padding: 2px 4px; }
   #run-check {
     background: var(--accent);
     color: #fff;
     border: none;
     border-radius: 6px;
-    padding: 8px 22px;
+    padding: 7px 22px;
     font-size: 14px;
+    font-weight: 700;
     cursor: pointer;
   }
-  #run-check:disabled { background: #b9c4ce; cursor: not-allowed; }
+  #run-check:hover { filter: brightness(1.08); }
+  #run-check:disabled { background: #b9c4ce; cursor: not-allowed; filter: none; }
   #csv-dl {
     background: #fff;
     border: 1px solid var(--border);
     border-radius: 6px;
     padding: 6px 14px;
     cursor: pointer;
-    margin-left: 10px;
   }
-  .summary { font-weight: 600; margin: 12px 0 8px; }
-  .summary.ng { color: #b30021; }
-  .summary.warn { color: #9a6b00; }
-  .summary.ok { color: #0a7a3d; }
-  table.result td.st { font-weight: 700; text-align: center; }
-  table.result tr.ng { background: #fdebee; }
-  table.result tr.ng td.st { color: #b30021; }
-  table.result tr.warn { background: #fdf6e3; }
-  table.result tr.warn td.st { color: #9a6b00; }
-  table.result tr.ok td.st { color: #0a7a3d; }
-  /* 照合結果だけが縦に伸びるので、表だけをスクロールさせる。
-     チェック項目・「照合する」・件数・凡例は上に固定されたまま残る */
-  #result { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
-  .result-table { overflow: auto; flex: 1 1 auto; min-height: 0; }
-  /* 画面が狭いときは左右に並べず、上から順に積む */
-  @media (max-width: 1200px) {
-    .layout { flex-direction: column; }
-    .col-draw { width: 100%; }
-    #check { position: static; max-height: none; width: 100%; }
+  /* 直近の照合の件数。押すと結果ウインドウを開く（閉じてしまったときの入口） */
+  #result-open {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: #fff;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 4px 10px 4px 6px;
+    cursor: pointer;
+    font-size: 12px;
+    color: var(--ink);
+  }
+  #result-open[hidden], #csv-dl[hidden], #result-msg[hidden], #result-dock[hidden] { display: none; }
+  #result-open:hover { border-color: var(--accent); }
+  #result-open .rb { border-radius: 4px; padding: 1px 7px; font-weight: 700; color: #fff; }
+  #result-open .rb.ng { background: #c8102e; }
+  #result-open .rb.warn { background: #c77700; }
+  #result-open .rb.ok { background: #0a7a3d; }
+  #result-open .rb.zero { background: #c2cad2; }
+  #result-open .rt { color: var(--accent); font-weight: 600; margin-left: 2px; }
+  #result-msg { font-size: 12px; color: #9a6b00; }
+  /* 別ウインドウを開けなかったときに、ページの中に結果を出す場所 */
+  #result-dock {
+    margin-top: 16px;
+    scroll-margin-top: 120px; /* 上に貼り付いている帯（#check）の下に出るように */
+    background: #ffffff;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 4px 0 0;
+    overflow: hidden;
+  }
+  .dock-note { margin: 10px 16px 0; padding: 6px 10px; border-radius: 6px; background: #fdf6e3;
+               border: 1px solid #e3c98a; color: #8a6d00; font-size: 12px; }
+  /* 画面が狭いときは図面を左右に並べず、上から順に積む */
+  @media (max-width: 1100px) {
+    .panels { flex-direction: column; }
+    .panel { width: 100%; flex: 0 0 auto; }
     .viewer-wrap { height: 52vh; }
   }
   footer { color: var(--sub); font-size: 12px; margin-top: 24px; }
+</style>
+<style id="result-css">
+  /* 照合結果の画面。別ウインドウ（window.open）と、ポップアップがブロックされた
+     ときのページ内表示の両方で使う。**このブロックだけで完結させること**
+     （30_ui.js がこの <style> の中身を別ウインドウへそのまま写すため、
+     上のスタイルの変数やクラスには頼れない） */
+  body.zr-body { margin: 0; background: #f2f5f7; }
+  .zr {
+    --zr-border: #d7dde3; --zr-ink: #24313d; --zr-sub: #5c6b78; --zr-accent: #1565d8;
+    --zr-ng: #c8102e; --zr-ng-bg: #fdecee; --zr-ng-line: #f3b9c2;
+    --zr-warn: #c77700; --zr-warn-bg: #fff6e0; --zr-warn-line: #f0d49a;
+    --zr-ok: #0a7a3d; --zr-ok-bg: #eef8f1; --zr-ok-line: #bfe3cd;
+    font-family: "Hiragino Kaku Gothic ProN", "Yu Gothic UI", "Meiryo", system-ui, sans-serif;
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--zr-ink);
+    background: #f2f5f7;
+    display: flex;
+    flex-direction: column;
+  }
+  .zr, .zr * { box-sizing: border-box; }
+  /* 別ウインドウでは窓いっぱいに広げ、表だけをスクロールさせる（件数は上に残す） */
+  .zr.in-window { height: 100vh; }
+  .zr.in-page .zr-scroll { max-height: 70vh; }
+  .zr-head {
+    background: #fff;
+    border-bottom: 1px solid var(--zr-border);
+    padding: 10px 16px;
+    display: flex;
+    align-items: center;
+    gap: 6px 16px;
+    flex-wrap: wrap;
+  }
+  .zr-title { font-size: 17px; font-weight: 700; margin: 0; }
+  .zr-files { display: flex; gap: 4px 16px; flex-wrap: wrap; font-size: 12px; color: var(--zr-sub); }
+  .zr-file b {
+    display: inline-block; margin-right: 6px; padding: 0 7px; border-radius: 3px;
+    background: #e8eef4; color: var(--zr-ink); font-weight: 700;
+  }
+  .zr-actions { margin-left: auto; display: flex; gap: 8px; }
+  .zr-btn {
+    background: #fff; border: 1px solid var(--zr-border); border-radius: 6px;
+    padding: 5px 12px; font: inherit; cursor: pointer; color: var(--zr-ink);
+  }
+  .zr-btn:hover { border-color: var(--zr-accent); color: var(--zr-accent); }
+  .zr-top { padding: 12px 16px 8px; }
+  /* いちばん上の一言（差異あり=赤 / 要確認だけ=橙 / すべて一致=緑） */
+  .zr-verdict {
+    display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+    padding: 9px 14px; margin-bottom: 10px;
+    border: 1px solid; border-left-width: 6px; border-radius: 8px;
+    font-size: 15px; font-weight: 700;
+  }
+  .zr-verdict.ng { background: var(--zr-ng-bg); border-color: var(--zr-ng-line); border-left-color: var(--zr-ng); color: #a50d26; }
+  .zr-verdict.warn { background: var(--zr-warn-bg); border-color: var(--zr-warn-line); border-left-color: var(--zr-warn); color: #8a5200; }
+  .zr-verdict.ok { background: var(--zr-ok-bg); border-color: var(--zr-ok-line); border-left-color: var(--zr-ok); color: #07602f; }
+  .zr-verdict .sub { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--zr-sub); }
+  /* 件数のカード。押すとその判定だけに絞り込む（もう一度押すと戻る） */
+  .zr-cards { display: flex; gap: 10px; flex-wrap: wrap; }
+  .zr-card {
+    font: inherit; text-align: left; cursor: pointer; color: var(--zr-ink);
+    min-width: 128px; padding: 7px 14px 8px;
+    background: #fff; border: 1px solid var(--zr-border); border-top: 4px solid #8a97a3; border-radius: 8px;
+    display: flex; flex-direction: column;
+  }
+  .zr-card .n { font-size: 26px; font-weight: 800; line-height: 1.15; font-variant-numeric: tabular-nums; }
+  .zr-card .l { font-size: 12px; color: var(--zr-sub); }
+  .zr-card.ng { border-top-color: var(--zr-ng); }
+  .zr-card.ng .n { color: var(--zr-ng); }
+  .zr-card.warn { border-top-color: var(--zr-warn); }
+  .zr-card.warn .n { color: var(--zr-warn); }
+  .zr-card.ok { border-top-color: var(--zr-ok); }
+  .zr-card.ok .n { color: var(--zr-ok); }
+  .zr-card.zero .n { color: #b3bcc5; }
+  .zr-card:hover { box-shadow: 0 2px 8px rgba(20, 30, 40, 0.12); }
+  .zr-card.on { box-shadow: inset 0 0 0 2px var(--zr-accent); background: #f1f6fe; }
+  .zr-card.ng.on { box-shadow: inset 0 0 0 2px var(--zr-ng); background: var(--zr-ng-bg); }
+  .zr-card.warn.on { box-shadow: inset 0 0 0 2px var(--zr-warn); background: var(--zr-warn-bg); }
+  .zr-card.ok.on { box-shadow: inset 0 0 0 2px var(--zr-ok); background: var(--zr-ok-bg); }
+  .zr-note { margin: 8px 0 0; font-size: 12px; color: var(--zr-sub); }
+  .zr-note.picked { color: #1b4b8f; }
+  .zr-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; margin-top: 6px; font-size: 12px; color: var(--zr-sub); }
+  .zr-sw { width: 20px; height: 12px; border-radius: 2px; display: inline-block; margin-right: 5px; vertical-align: -1px; }
+  .zr-sw.ok { background: #fff6cc; border: 1px solid #e8b400; }
+  .zr-sw.ng { background: #f8ccd6; border: 2px solid #d4002a; }
+  .zr-sw.warn { background: #fae3c2; border: 1.5px dashed #c77700; }
+  .zr-scroll {
+    flex: 1 1 auto; min-height: 0; overflow: auto;
+    margin: 4px 16px 16px;
+    border: 1px solid var(--zr-border); border-radius: 8px; background: #fff;
+  }
+  table.zr-table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 12.5px; background: #fff; }
+  .zr-table th {
+    position: sticky; top: 0; z-index: 2;
+    background: #eef2f5; text-align: left; font-weight: 700; white-space: nowrap;
+    padding: 6px 10px; border: 0; border-bottom: 1px solid var(--zr-border);
+  }
+  .zr-table td {
+    padding: 5px 10px; border: 0; border-bottom: 1px solid #edf0f3;
+    vertical-align: top; white-space: nowrap; text-align: left; background: #fff;
+  }
+  .zr-table th.num, .zr-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  /* 備考は折り返す（横スクロールしないと読めない、を無くす） */
+  .zr-table td.note { white-space: normal; min-width: 240px; color: #3d4b57; }
+  .zr-table td.item { font-weight: 700; }
+  /* 行の色: 差異=赤 / 要確認=橙。左端の帯でも判定が分かる */
+  .zr-table tr.ng td { background: var(--zr-ng-bg); }
+  .zr-table tr.warn td { background: var(--zr-warn-bg); }
+  .zr-table tr.ng td:first-child { box-shadow: inset 4px 0 0 var(--zr-ng); }
+  .zr-table tr.warn td:first-child { box-shadow: inset 4px 0 0 var(--zr-warn); }
+  .zr-table tr.ok td:first-child { box-shadow: inset 4px 0 0 var(--zr-ok-line); }
+  .zr-table tr.row:hover td { background: #e9f1fd; }
+  .zr-table tr.ng.row:hover td { background: #f9d9de; }
+  .zr-table tr.warn.row:hover td { background: #fbe9bd; }
+  .zr-chip {
+    display: inline-block; min-width: 50px; text-align: center;
+    padding: 1px 8px; border-radius: 999px;
+    font-size: 11.5px; font-weight: 700; color: #fff;
+  }
+  .zr-chip.ng { background: var(--zr-ng); }
+  .zr-chip.warn { background: var(--zr-warn); }
+  .zr-chip.ok { background: var(--zr-ok); }
+  .zr-table td.diff.nz { color: var(--zr-ng); font-weight: 700; }
+  .zr-table td.dash { color: #a7b0b8; }
+  /* 辺（方向）ごとの見出し行 */
+  .zr-table tr.grp td {
+    background: #f4f6f8; font-weight: 700; font-size: 13px;
+    padding: 6px 10px; border-top: 1px solid var(--zr-border); border-bottom: 1px solid var(--zr-border);
+  }
+  .zr-table tr.grp:first-child td { border-top: 0; }
+  .zr-grp-n { margin-left: 10px; font-size: 11.5px; font-weight: 700; }
+  .zr-grp-n.ng { color: var(--zr-ng); }
+  .zr-grp-n.warn { color: var(--zr-warn); }
+  .zr-grp-n.ok { color: var(--zr-ok); }
+  .zr-none { padding: 22px 16px; text-align: center; color: var(--zr-sub); }
+  /* 図面を読み込み直したあとなど、結果が古くなったとき */
+  .zr-stale {
+    margin: 10px 16px 0; padding: 8px 12px; border-radius: 6px;
+    background: var(--zr-warn-bg); border: 1px solid var(--zr-warn-line); color: #8a5200; font-weight: 700;
+  }
+  .zr.stale .zr-top, .zr.stale .zr-scroll { opacity: 0.45; pointer-events: none; }
+  .zr.stale .zr-actions { visibility: hidden; } /* 古い結果はCSVにも出せない */
 </style>
 </head>
 <body>
@@ -439,9 +595,26 @@
   <span class="ver"></span>
   <span class="privacy">図面の解析はすべてブラウザ内で完結します（PDFは外部へ送信されません）</span>
 </header>
+<!-- チェック項目と「照合する」はヘッダーの帯に置く。照合結果は別ウインドウに出す -->
+<section id="check">
+  <h2>3. チェック項目を選んで照合</h2>
+  <div class="check-row">
+    <label><input type="checkbox" id="ck-labels" checked> 通り芯（X○○・Y○○）の対応</label>
+    <label><input type="checkbox" id="ck-spacing" checked> 芯々寸法（記載値）</label>
+    <label><input type="checkbox" id="ck-total" checked> 全体寸法（記載値）</label>
+    <label>許容差 ± <input type="number" id="tol" value="1" min="0" step="0.5"> mm</label>
+    <label title="自動: 両方の図面が同じ辺に符号を書いていれば辺ごと、違えば方向ごとに切り替えます。辺ごと: 上辺/右辺/下辺/左辺で別々に照合します。方向ごと: 上辺と下辺（右辺と左辺）をまとめてX方向/Y方向として照合します。">照合の単位 <select id="cmp-unit"><option value="auto">自動</option><option value="side">辺ごと</option><option value="dir">方向ごと（X/Y）</option></select></label>
+    <label title="照合結果を両方のビュワーに色で表示します。左右で同じ通り芯・同じ記載寸法の区間は黄色、差異がある区間は赤、片方で寸法が読めなかった区間は橙の破線です"><input type="checkbox" id="ck-marks" checked> 照合結果を図面に色で表示（一致=黄 / 差異=赤）</label>
+  </div>
+  <div class="run-row">
+    <button id="run-check" disabled title="照合して、結果を別ウインドウに表示します">照合する</button>
+    <button id="result-open" hidden title="照合結果のウインドウを開きます（閉じてしまったときもここから）"></button>
+    <button id="csv-dl" hidden>CSVダウンロード</button>
+    <span id="result-msg" hidden></span>
+  </div>
+</section>
 <main>
-  <div class="layout">
-  <div class="col-draw">
+  <div class="panels">
     <section class="panel">
       <h2>1. 基準図面</h2>
       <div id="panel-base-body"></div>
@@ -451,23 +624,8 @@
       <div id="panel-cmp-body"></div>
     </section>
   </div>
-  <section id="check">
-    <h2>3. チェック項目を選んで照合</h2>
-    <div class="check-row">
-      <label><input type="checkbox" id="ck-labels" checked> 通り芯（X○○・Y○○）の対応</label>
-      <label><input type="checkbox" id="ck-spacing" checked> 芯々寸法（記載値）</label>
-      <label><input type="checkbox" id="ck-total" checked> 全体寸法（記載値）</label>
-      <label>許容差 ± <input type="number" id="tol" value="1" min="0" step="0.5"> mm</label>
-      <label title="自動: 両方の図面が同じ辺に符号を書いていれば辺ごと、違えば方向ごとに切り替えます。辺ごと: 上辺/右辺/下辺/左辺で別々に照合します。方向ごと: 上辺と下辺（右辺と左辺）をまとめてX方向/Y方向として照合します。">照合の単位 <select id="cmp-unit"><option value="auto">自動</option><option value="side">辺ごと</option><option value="dir">方向ごと（X/Y）</option></select></label>
-      <label title="照合結果を両方のビュワーに色で表示します。左右で同じ通り芯・同じ記載寸法の区間は黄色、差異がある区間は赤、片方で寸法が読めなかった区間は橙の破線です"><input type="checkbox" id="ck-marks" checked> 照合結果を図面に色で表示（一致=黄 / 差異=赤）</label>
-    </div>
-    <div class="run-row">
-      <button id="run-check" disabled>照合する</button>
-      <button id="csv-dl" hidden>CSVダウンロード</button>
-    </div>
-    <div id="result"></div>
-  </section>
-  </div>
+  <!-- 別ウインドウを開けなかったとき（ポップアップがブロックされたとき）の表示先 -->
+  <section id="result-dock" hidden></section>
   <footer>
     <p>ベクターPDF専用（スキャンPDFは読み取れません）。通り芯は円で囲まれた X○○・Y○○ のみ、寸法は図面に記載された数字（黒ドット間の直線の上）のみを拾います。検出されなかった箇所に差異が無いことを保証するものではありません。最終確認は必ず図面で行ってください。</p>
   </footer>
